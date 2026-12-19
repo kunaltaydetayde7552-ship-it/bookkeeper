@@ -25,9 +25,12 @@ import static org.apache.bookkeeper.bookie.storage.EntryLogTestUtils.logIdFromLo
 import static org.apache.bookkeeper.bookie.storage.EntryLogTestUtils.makeEntry;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsInAnyOrder;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThan;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.google.common.util.concurrent.MoreExecutors;
 import io.github.merlimat.slog.Logger;
@@ -70,6 +73,65 @@ public class TestDirectEntryLogger {
     @AfterEach
     public void cleanup() throws Exception {
         tmpDirs.cleanup();
+    }
+
+    private DirectEntryLogger newLoggerWithReader(LogReader reader) throws IOException {
+        File ledgerDir = tmpDirs.createNew("readEntryValidation", "ledgers");
+        File curDir = new File(ledgerDir, "current");
+        curDir.mkdirs();
+        return new DirectEntryLogger(
+                curDir, new MockEntryLogIds(), new NativeIOImpl(), ByteBufAllocator.DEFAULT,
+                MoreExecutors.newDirectExecutorService(), MoreExecutors.newDirectExecutorService(),
+                200000, 10 * 1024 * 1024, 1024 * 1024, 1024 * 1024, 64 * 1024, 1, 300,
+                log, NullStatsLogger.INSTANCE) {
+            @Override
+            LogReader newDirectReader(int logId) {
+                return reader;
+            }
+        };
+    }
+
+    @Test
+    public void testReadEntryRejectsShortHeaderAndReleasesBuffer() throws Exception {
+        LogReader reader = mock(LogReader.class);
+        ByteBuf buffer = ByteBufAllocator.DEFAULT.buffer(15).writeZero(15);
+        when(reader.readEntryAt(0)).thenReturn(buffer);
+        when(reader.isClosed()).thenReturn(false);
+
+        try (DirectEntryLogger elog = newLoggerWithReader(reader)) {
+            IOException error = Assertions.assertThrows(IOException.class,
+                    () -> elog.readEntry(ledgerId1, 1L, 0L));
+            assertThat(error.getMessage(), containsString("too short"));
+            assertThat(buffer.refCnt(), equalTo(0));
+        }
+    }
+
+    @Test
+    public void testReadEntryMismatchReleasesBuffer() throws Exception {
+        LogReader reader = mock(LogReader.class);
+        ByteBuf buffer = ByteBufAllocator.DEFAULT.buffer().writeLong(ledgerId1).writeLong(2L);
+        when(reader.readEntryAt(0)).thenReturn(buffer);
+        when(reader.isClosed()).thenReturn(false);
+
+        try (DirectEntryLogger elog = newLoggerWithReader(reader)) {
+            Assertions.assertThrows(IOException.class, () -> elog.readEntry(ledgerId1, 1L, 0L));
+            assertThat(buffer.refCnt(), equalTo(0));
+        }
+    }
+
+    @Test
+    public void testReadEntryKeepsValidBufferOwnedByCaller() throws Exception {
+        LogReader reader = mock(LogReader.class);
+        ByteBuf buffer = ByteBufAllocator.DEFAULT.buffer().writeLong(ledgerId1).writeLong(1L);
+        when(reader.readEntryAt(0)).thenReturn(buffer);
+        when(reader.isClosed()).thenReturn(false);
+
+        try (DirectEntryLogger elog = newLoggerWithReader(reader)) {
+            ByteBuf returned = elog.readEntry(ledgerId1, 1L, 0L);
+            assertThat(returned, equalTo(buffer));
+            assertThat(returned.refCnt(), equalTo(1));
+            ReferenceCountUtil.release(returned);
+        }
     }
 
     @Test
