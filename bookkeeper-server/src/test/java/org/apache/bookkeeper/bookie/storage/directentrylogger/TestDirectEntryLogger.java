@@ -155,6 +155,24 @@ public class TestDirectEntryLogger {
     }
 
     @Test
+    public void testReadEntryWithMismatchedLedgerReleasesBuffer() throws Exception {
+        File ledgerDir = tmpDirs.createNew("mismatchedLedger", "ledgers");
+        File curDir = new File(ledgerDir, "current");
+        curDir.mkdirs();
+
+        try (DirectEntryLogger elog = new DirectEntryLogger(
+                     curDir, new MockEntryLogIds(), new NativeIOImpl(), ByteBufAllocator.DEFAULT,
+                     MoreExecutors.newDirectExecutorService(), MoreExecutors.newDirectExecutorService(),
+                     200000, 10 * 1024 * 1024, 1024 * 1024, 1024 * 1024, 64 * 1024,
+                     1, 300, log, NullStatsLogger.INSTANCE)) {
+            long location = elog.addEntry(ledgerId1, makeEntry(ledgerId1, 1L, 100));
+            elog.flush();
+
+            Assertions.assertThrows(IOException.class, () -> elog.readEntry(ledgerId1 + 1, 1L, location));
+        }
+    }
+
+    @Test
     public void testLogReaderCleanup() throws Exception {
         File ledgerDir = tmpDirs.createNew("logRolling", "ledgers");
         File curDir = new File(ledgerDir, "current");

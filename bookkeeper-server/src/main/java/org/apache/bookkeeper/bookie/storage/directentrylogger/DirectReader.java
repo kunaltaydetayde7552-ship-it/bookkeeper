@@ -181,7 +181,7 @@ class DirectReader implements LogReader {
             clearCache();
             entrySize = readIntAt(sizeOffset);
         }
-        if (entrySize > maxSaneEntrySize || entrySize <= 0) {
+        if (entrySize > maxSaneEntrySize || entrySize < Long.BYTES * 2) {
             throw new IOException(exMsg("Invalid entry size")
                                   .kv("file", filename)
                                   .kv("offset", offset)

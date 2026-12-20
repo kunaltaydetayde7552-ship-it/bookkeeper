@@ -303,6 +303,27 @@ public class TestDirectReader {
     }
 
     @Test
+    public void testRejectsEntryShorterThanIds() throws Exception {
+        File ledgerDir = tmpDirs.createNew("shortEntry", "logs");
+
+        try (BufferPool buffers = new BufferPool(new NativeIOImpl(), ByteBufAllocator.DEFAULT, Buffer.ALIGNMENT, 8);
+             LogWriter writer = new DirectWriter(1234, logFilename(ledgerDir, 1234),
+                                                 1 << 20, MoreExecutors.newDirectExecutorService(),
+                                                 buffers, new NativeIOImpl(), Logger.get(TestDirectReader.class));
+             LogReader reader = new DirectReader(1234, logFilename(ledgerDir, 1234),
+                                                 ByteBufAllocator.DEFAULT, new NativeIOImpl(), Buffer.ALIGNMENT,
+                                                 1 << 20, opLogger)) {
+            ByteBuf shortEntry = Unpooled.buffer(Long.BYTES * 2 - 1);
+            shortEntry.writeZero(Long.BYTES * 2 - 1);
+            int offset = writer.writeDelimited(shortEntry);
+            shortEntry.release();
+            writer.flush();
+
+            Assertions.assertThrows(IOException.class, () -> reader.readEntryAt(offset));
+        }
+    }
+
+    @Test
     public void testReadFromFileBeingWrittenNoPreallocation() throws Exception {
         File ledgerDir = tmpDirs.createNew("readWhileWriting", "logs");
 

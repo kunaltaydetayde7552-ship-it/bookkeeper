@@ -250,14 +250,15 @@ public class DirectEntryLogger implements EntryLogger {
         long start = System.nanoTime();
         LogReader reader = getReader(logId);
 
+        ByteBuf buf = null;
+        boolean returnBuffer = false;
         try {
-            ByteBuf buf = reader.readEntryAt(pos);
+            buf = reader.readEntryAt(pos);
             if (validateEntry) {
                 long thisLedgerId = buf.getLong(0);
                 long thisEntryId = buf.getLong(8);
                 if (thisLedgerId != ledgerId
                     || thisEntryId != entryId) {
-                    ReferenceCountUtil.release(buf);
                     throw new IOException(
                             exMsg("Bad location").kv("location", location)
                             .kv("expectedLedger", ledgerId).kv("expectedEntry", entryId)
@@ -266,12 +267,17 @@ public class DirectEntryLogger implements EntryLogger {
                 }
             }
             stats.getReadEntryStats().registerSuccessfulEvent(System.nanoTime() - start, TimeUnit.NANOSECONDS);
+            returnBuffer = true;
             return buf;
         } catch (EOFException eof) {
             stats.getReadEntryStats().registerFailedEvent(System.nanoTime() - start, TimeUnit.NANOSECONDS);
             throw new NoEntryException(
                     exMsg("Entry location doesn't exist").kv("location", location).toString(),
                     ledgerId, entryId);
+        } finally {
+            if (!returnBuffer && buf != null) {
+                ReferenceCountUtil.release(buf);
+            }
         }
     }
 
